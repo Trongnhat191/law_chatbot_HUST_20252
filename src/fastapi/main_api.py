@@ -8,6 +8,7 @@ import numpy as np
 http_client = httpx.Client(verify=False)
 sys.path.append("/app/src/rag")
 sys.path.append("/app/src/neo4j_kg")
+sys.path.append("/app/src/fastapi")
 from pydantic import BaseModel
 from query import query_article_hybrid
 import weaviate
@@ -78,6 +79,7 @@ class QueryRequest(BaseModel):
 
 @app.post("/query_content")
 def query_content(query: QueryRequest):
+    print("============law query received============")
     session_id = get_session(query.session_id)
     question = query.query.lower()
     top_k = query.top_k
@@ -202,3 +204,38 @@ def search_metadata_and_log_by_document_number_and_index(query: QueryRequest):
 def session_history(session_id: str):
     history = memory.get_history(session_id, limit=100)
     return {"session_id": session_id, "history": history}
+
+
+# ── LangGraph workflow ───────────────────────────────────
+from graph_flow import build_workflow, GraphState
+
+langgraph_app = build_workflow(
+    memory=memory,
+    entity_memory=entity_memory,
+    collection=collection,
+    bm25_fields=BM25_FIELDS,
+    top_k=10,
+    alpha=0.7,
+)
+
+
+@app.post("/query_flow")
+def query_flow(query: QueryRequest):
+    session_id = get_session(query.session_id)
+    memory.add_message(session_id, "user", query.query)
+
+    state = langgraph_app.invoke(GraphState(
+        question=query.query,
+        session_id=session_id,
+        classification="",
+        context_text="",
+        answer="",
+    ))
+
+    memory.add_message(session_id, "assistant", state["answer"])
+    return {
+        "session_id": session_id,
+        "answer": state["answer"],
+        "mode": state["classification"],
+        "context_used": state["classification"] == "law",
+    }

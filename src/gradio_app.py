@@ -1,71 +1,11 @@
 import gradio as gr
-import groq
 import os
 import requests
 from dotenv import load_dotenv
 
 load_dotenv()
 
-GROQ_API_KEY = os.getenv("GROQ_API_KEY")
 FASTAPI_URL = os.getenv("FASTAPI_URL", "http://fastapi:8002")
-GROQ_MODEL = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")
-
-client = groq.Groq(api_key=GROQ_API_KEY)
-
-
-def format_context(result):
-    if not result or "result" not in result:
-        return "Không tìm thấy kết quả phù hợp."
-    articles = result["result"]
-    if not articles:
-        return "Không tìm thấy kết quả phù hợp."
-    lines = []
-    for item in articles:
-        props = item.get("article_node", {})
-        content = props.get("content", "")
-        lines.append(content)
-    return "\n\n".join(lines)
-
-
-def build_prompt(question, context, history=None):
-    prompt = """Bạn là một trợ lý pháp lý chuyên nghiệp. Dựa vào các điều luật được cung cấp dưới đây, hãy trả lời câu hỏi của người dùng một cách chính xác và đầy đủ.
-
-Nếu thông tin trong các điều luật không đủ để trả lời, hãy nói rõ là bạn không tìm thấy thông tin liên quan.
-
-"""
-    if history:
-        lines = []
-        for msg in history:
-            role = "Người dùng" if msg["role"] == "user" else "Hệ thống"
-            lines.append(f"{role}: {msg['content']}")
-        prompt += "## Lịch sử hội thoại:\n" + "\n".join(lines) + "\n\n"
-
-    prompt += f"""## Các điều luật liên quan:
-{context}
-
-## Câu hỏi của người dùng:
-{question}
-
-## Trả lời (bằng tiếng Việt, ngắn gọn, rõ ràng):"""
-    return prompt
-
-
-def send_request_to_groq(prompt):
-    try:
-        response = client.chat.completions.create(
-            model=GROQ_MODEL,
-            messages=[{"role": "user", "content": prompt}],
-            temperature=0.3,
-            max_tokens=1024
-        )
-        return response.choices[0].message.content
-    except groq.APIStatusError as e:
-        err_body = e.body if hasattr(e, 'body') else str(e)
-        print(f"Groq API Error: {e.status_code} - {err_body}")
-        return f"Lỗi từ phía Groq LLM: {e.status_code} - {err_body}"
-    except Exception as e:
-        print(f"Unexpected error when calling Groq API: {str(e)}")
-        return f"Đã xảy ra lỗi khi gọi Groq API: {str(e)}"
 
 
 def respond(message, history, sessions, current_name):
@@ -79,20 +19,17 @@ def respond(message, history, sessions, current_name):
             "alpha": 0.7,
             "session_id": session_id,
         }
-        resp = requests.post(f"{FASTAPI_URL}/query_content", json=payload, timeout=120)
+        resp = requests.post(f"{FASTAPI_URL}/query_flow", json=payload, timeout=120)
         resp.raise_for_status()
         result = resp.json()
 
-        context_text = format_context(result)
-        user_prompt = build_prompt(message, context_text, history)
-        answer = send_request_to_groq(user_prompt)
-
+        answer = result.get("answer", "Không nhận được phản hồi.")
         new_session_id = result.get("session_id", session_id)
+
         new_history = history + [
             {"role": "user", "content": message},
             {"role": "assistant", "content": answer},
         ]
-
         sessions[current_name] = {
             "session_id": new_session_id,
             "history": new_history,

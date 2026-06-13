@@ -18,5 +18,7 @@ gradio-client==2.4.0
 groq
 openai
 httpx
+langgraph
+langchain-core
 numpy==2.2.3
 huggingface_hub>=1.10.0
